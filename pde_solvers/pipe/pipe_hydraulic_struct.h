@@ -139,6 +139,11 @@ struct pipe_wall_model_t {
     double(*resistance_function_pointer)(double, double) { hydraulic_resistance_isaev };
     double resistance_function_adaptation{ 1 };
 
+    /// @brief Устанавливает формулу расчета гидравлического сопротивления по перечислению
+    void set_resistance_formula(hydraulic_resistance_formula_t formula) {
+        resistance_function_pointer = get_hydraulic_resistance_function(formula);
+    }
+
     /// @brief Формула расчета гидравлического сопротивления
     /// Параметры шероховатости подхватывается из этой структуры
     double resistance_function(double Re) const {

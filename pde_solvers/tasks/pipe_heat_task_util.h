@@ -18,6 +18,8 @@ struct pipe_json_data {
     double z_end;
     /// @brief Тривиальный транспортный расчёт (вход = выход по всему профилю)
     bool trivial_transport_calculation;
+    /// @brief Эквивалентная шероховатость, м (NaN = использовать значение по умолчанию)
+    double equivalent_roughness{ std::numeric_limits<double>::quiet_NaN() };
     /// @brief Параметры
     static pipe_json_data default_values() {
         pipe_json_data result;
@@ -27,6 +29,7 @@ struct pipe_json_data {
         result.z_start = 0.0;
         result.z_end = 0.0;
         result.trivial_transport_calculation = false;
+        result.equivalent_roughness = std::numeric_limits<double>::quiet_NaN();
         return result;
     }
 };
