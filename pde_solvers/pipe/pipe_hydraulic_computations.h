@@ -23,7 +23,14 @@ inline double hydraulic_resistance_shifrinson(double reynolds_number, double rel
 /// @return 
 inline double hydraulic_resistance_altshul(double reynolds_number, double relative_roughness)
 {
-    return 0.11 * pow(relative_roughness + 68 / reynolds_number, 0.25);
+    const double Re = fabs(reynolds_number);
+    if (Re < 1) {
+        return 64.0;
+    }
+    if (Re < 2500.0) {
+        return 64.0 / Re;
+    }
+    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25);
 }
 
 
@@ -59,6 +66,33 @@ inline double hydraulic_resistance_isaev(double reynolds_number, double relative
     }
 
     return lam;
+}
+
+/// @brief Формула расчета коэффициента гидравлического сопротивления
+enum class hydraulic_resistance_formula_t
+{
+    /// @brief Формула Исаева
+    isaev,
+    /// @brief Формула Альтшуля
+    altshul,
+    /// @brief Формула Шифринсона
+    shifrinson
+};
+
+/// @brief Возвращает указатель на функцию гидравлического сопротивления по выбранной формуле
+inline double(*get_hydraulic_resistance_function(hydraulic_resistance_formula_t formula))(double, double)
+{
+    switch (formula)
+    {
+    case hydraulic_resistance_formula_t::isaev:
+        return &hydraulic_resistance_isaev;
+    case hydraulic_resistance_formula_t::altshul:
+        return &hydraulic_resistance_altshul;
+    case hydraulic_resistance_formula_t::shifrinson:
+        return &hydraulic_resistance_shifrinson;
+    default:
+        throw std::runtime_error("Unknown hydraulic_resistance_formula_t");
+    }
 }
 
 /// @brief Стационарный расчет трубопровода по граничным давлениям для заданной системы 
