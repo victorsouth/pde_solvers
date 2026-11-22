@@ -87,6 +87,9 @@ struct iso_nonbaro_pipe_properties_t : public pipe_properties<adaptation_hydraul
         *this = iso_nonbaro_pipe_properties_t::default_values();
         profile = create_linear_pipe_profile_from_json(json_data);
         wall.diameter = json_data.diameter;
+        if (std::isfinite(json_data.equivalent_roughness)) {
+            wall.equivalent_roughness = json_data.equivalent_roughness;
+        }
         trivial_transport_calculation = json_data.trivial_transport_calculation;
     }
     /// @brief Конструктор из JSON данных и адаптации
@@ -345,6 +348,9 @@ struct iso_nonbaro_improver_pipe_properties_t : public pipe_properties<adaptatio
         *this = iso_nonbaro_improver_pipe_properties_t::default_values();
         profile = create_linear_pipe_profile_from_json(json_data);
         wall.diameter = json_data.diameter;
+        if (std::isfinite(json_data.equivalent_roughness)) {
+            wall.equivalent_roughness = json_data.equivalent_roughness;
+        }
         trivial_transport_calculation = json_data.trivial_transport_calculation;
     }
     /// @brief Конструктор из JSON данных и адаптации
