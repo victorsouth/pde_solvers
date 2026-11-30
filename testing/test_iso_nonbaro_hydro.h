@@ -217,3 +217,52 @@ TEST(IsoNonbaroPipeQPPde, HasLowSensitivityToViscosityVariation_WhenTurbulent) {
     EXPECT_LT(std::abs(dp_high - dp_low), 1e4);
 }
 
+/// @brief Проверяет непрерывность lambda(Re) и строгую монотонность перепада давления по Альтшулю на 10000 точках Re
+TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000ReynoldsValues) {
+    // Arrange: сетка из 10000 логарифмически распределённых значений Re от 1 до 1e7 и набор шероховатостей
+    std::size_t points_count = 10000;
+    double log_re_min = 0.0;
+    double log_re_max = 7.0;
+    std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
+
+    // Act: вычисляем максимальный относительный скачок lambda, число нарушений монотонности dp и стыки на 2000/4000
+    double max_rel_jump = 0.0;
+    std::size_t monotonicity_violations = 0;
+    double max_boundary_gap = 0.0;
+
+    for (double ke : roughness_values) {
+        double prev_lam = hydraulic_resistance_altshul(1.0, ke);
+        double prev_dp_proxy = prev_lam * 1.0 * 1.0;
+
+        for (std::size_t i = 1; i < points_count; ++i) {
+            double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
+            double re = std::pow(10.0, log_re_min + (log_re_max - log_re_min) * frac);
+            double lam = hydraulic_resistance_altshul(re, ke);
+            double dp_proxy = lam * re * re;
+
+            double rel_jump = std::abs(lam - prev_lam) / prev_lam;
+            if (rel_jump > max_rel_jump) {
+                max_rel_jump = rel_jump;
+            }
+            if (dp_proxy <= prev_dp_proxy) {
+                ++monotonicity_violations;
+            }
+
+            prev_lam = lam;
+            prev_dp_proxy = dp_proxy;
+        }
+
+        double eps = 1e-6;
+        double gap_2000 = std::abs(
+            hydraulic_resistance_altshul(2000.0 + eps, ke) - hydraulic_resistance_altshul(2000.0 - eps, ke));
+        double gap_4000 = std::abs(
+            hydraulic_resistance_altshul(4000.0 + eps, ke) - hydraulic_resistance_altshul(4000.0 - eps, ke));
+        max_boundary_gap = std::max(max_boundary_gap, std::max(gap_2000, gap_4000));
+    }
+
+    // Assert: разрывов на границах и нарушений монотонности перепада нет
+    EXPECT_EQ(monotonicity_violations, 0u);
+    EXPECT_LT(max_rel_jump, 0.01);
+    EXPECT_LT(max_boundary_gap, 1e-8);
+}
+

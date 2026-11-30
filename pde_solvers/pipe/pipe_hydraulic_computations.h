@@ -17,20 +17,64 @@ inline double hydraulic_resistance_shifrinson(double reynolds_number, double rel
     return 0.11 * pow(relative_roughness, 0.25);
 }
 
-/// @brief Гидравлическое сопротивление по Альтушулю
+/// @brief Кубическая интерполяция Данлопа (EPANET 2, Appendix D.1, стр. 189) на [2000, 4000]
+inline double dunlop_transition_interpolation(double reynolds_number, double fa, double fb)
+{
+    double r = reynolds_number / 2000.0;
+    double x1 = 7.0 * fa - fb;
+    double x2 = 0.128 - 17.0 * fa + 2.5 * fb;
+    double x3 = -0.128 + 13.0 * fa - 2.0 * fb;
+    double x4 = 0.032 - 3.0 * fa + 0.5 * fb;
+    return x1 + r * (x2 + r * (x3 + r * x4));
+}
+
+/// @brief Гидравлическое сопротивление по Альтшулю с кубической интерполяцией Данлопа (EPANET 2) на [2000, 4000]
 /// @param reynolds_number 
 /// @param relative_roughness 
 /// @return 
 inline double hydraulic_resistance_altshul(double reynolds_number, double relative_roughness)
 {
-    const double Re = fabs(reynolds_number);
-    if (Re < 1) {
+    double re = fabs(reynolds_number);
+    if (re < 1.0) {
         return 64.0;
     }
-    if (Re < 2500.0) {
-        return 64.0 / Re;
+    if (re < 2000.0) {
+        return 64.0 / re;
     }
-    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25);
+    if (re < 4000.0) {
+        double arg = relative_roughness + 68.0 / 4000.0;
+        double fa = 0.11 * pow(arg, 0.25);
+        double fb = fa * (2.0 - 0.00425 / arg);
+        return dunlop_transition_interpolation(re, fa, fb);
+    }
+    return 0.11 * pow(relative_roughness + 68.0 / re, 0.25);
+}
+
+/// @brief Гидравлическое сопротивление по Альтшулю со сглаженным переходом по РД-75.180.00-КТН-258-10
+inline double hydraulic_resistance_altshul_smooth(double reynolds_number, double relative_roughness)
+{
+    double re = fabs(reynolds_number);
+    double ke = relative_roughness;
+
+    double lam;
+    if (re < 1.0) {
+        lam = 64.0;
+    }
+    else if (re < 2320.0) {
+        lam = 64.0 / re;
+    }
+    else if (re < 4000.0) {
+        double gm = 1.0 - exp(-0.002 * (re - 2320.0));
+        lam = 64.0 / re * (1.0 - gm) + 0.3164 / pow(re, 0.25) * gm;
+    }
+    else if (re < 560.0 / ke) {
+        lam = 0.11 * pow(68.0 / re + ke, 0.25);
+    }
+    else {
+        lam = 0.11 * pow(ke, 0.25);
+    }
+
+    return lam;
 }
 
 
@@ -73,8 +117,10 @@ enum class hydraulic_resistance_formula_t
 {
     /// @brief Формула Исаева
     isaev,
-    /// @brief Формула Альтшуля
+    /// @brief Формула Альтшуля (интерполяция Данлопа / EPANET 2 на [2000, 4000])
     altshul,
+    /// @brief Формула Альтшуля со сглаженным переходом по РД-75.180.00-КТН-258-10
+    altshul_smooth,
     /// @brief Формула Шифринсона
     shifrinson
 };
@@ -88,6 +134,8 @@ inline double(*get_hydraulic_resistance_function(hydraulic_resistance_formula_t 
         return &hydraulic_resistance_isaev;
     case hydraulic_resistance_formula_t::altshul:
         return &hydraulic_resistance_altshul;
+    case hydraulic_resistance_formula_t::altshul_smooth:
+        return &hydraulic_resistance_altshul_smooth;
     case hydraulic_resistance_formula_t::shifrinson:
         return &hydraulic_resistance_shifrinson;
     default:
