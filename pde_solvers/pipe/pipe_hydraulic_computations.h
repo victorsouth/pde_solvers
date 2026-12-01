@@ -17,13 +17,10 @@ inline double hydraulic_resistance_shifrinson(double reynolds_number, double rel
     return 0.11 * pow(relative_roughness, 0.25);
 }
 
-/// @brief Кубическая эрмитова интерполяция Данлопа (EPANET 2, Appendix D.1, стр. 189) на [2000, 4000].
-/// Стыкует ламинарную ветвь Хагена-Пуазейля (64/Re при Re = 2000) с турбулентной ветвью
-/// по значению и первой производной при Re = 4000 (обеспечивая гладкость C^1).
-/// @param Re Число Рейнольдса в диапазоне [2000, 4000]
-/// @param lambda_4000 Значение коэффициента сопротивления турбулентной ветви при Re = 4000
+/// @brief Интерполяция Данлопа (EPANET 2, стр. 189) на [2000, 4000]: C^1-стыковка Стокса с турбулентной ветвью
+/// @param Re Число Рейнольдса в [2000, 4000]
+/// @param lambda_4000 Значение турбулентной ветви при Re = 4000
 /// @param dlambda_dRe_4000 Производная d(lambda)/d(Re) турбулентной ветви при Re = 4000
-/// @return Интерполированный коэффициент гидравлического сопротивления
 inline double dunlop_transition_interpolation(double Re, double lambda_4000, double dlambda_dRe_4000)
 {
     double R = Re / 2000.0;
@@ -33,7 +30,7 @@ inline double dunlop_transition_interpolation(double Re, double lambda_4000, dou
     double X2 = 0.128 - 17.0 * FA + 2.5 * FB;
     double X3 = -0.128 + 13.0 * FA - 2.0 * FB;
     double X4 = R * (0.032 - 3.0 * FA + 0.5 * FB);
-    return X1 + R * (X2 + R * (X3 + X4));
+    return (X1 + R * (X2 + R * (X3 + X4)));
 }
 
 /// @brief Гидравлическое сопротивление по Альтшулю с кубической интерполяцией Данлопа (EPANET 2) на [2000, 4000]
@@ -44,19 +41,21 @@ inline double hydraulic_resistance_altshul(double reynolds_number, double relati
 {
     double Re = fabs(reynolds_number);
     if (Re < 1.0) {
-        return 64.0;
+        return 64.0; // Стокс при Re = 1
     }
     if (Re < 2000.0) {
-        return 64.0 / Re;
+        return 64.0 / Re; // Ламинарный режим (Стокс)
     }
     if (Re < 4000.0) {
+        // Переходная зона [2000, 4000]: кубическая интерполяция Данлопа (EPANET 2)
+        // Стыковка Стокса с формулой Альтшуля lambda(Re) = 0.11 * (k_e + 68/Re)^0.25 на границе Re = 4000
         constexpr double Re_turb = 4000.0;
         double arg = relative_roughness + 68.0 / Re_turb;
         double lambda_4000 = 0.11 * pow(arg, 0.25);
         double dlambda_dRe_4000 = -lambda_4000 * 17.0 / (Re_turb * Re_turb * arg);
         return dunlop_transition_interpolation(Re, lambda_4000, dlambda_dRe_4000);
     }
-    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25);
+    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25); // Турбулентный режим (Альтшуль)
 }
 
 /// @brief Гидравлическое сопротивление по Альтшулю со сглаженным переходом по РД-75.180.00-КТН-258-10
