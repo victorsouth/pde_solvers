@@ -34,41 +34,41 @@ inline double dunlop_transition_interpolation(double reynolds_number, double fa,
 /// @return 
 inline double hydraulic_resistance_altshul(double reynolds_number, double relative_roughness)
 {
-    double re = fabs(reynolds_number);
-    if (re < 1.0) {
+    double Re = fabs(reynolds_number);
+    if (Re < 1.0) {
         return 64.0;
     }
-    if (re < 2000.0) {
-        return 64.0 / re;
+    if (Re < 2000.0) {
+        return 64.0 / Re;
     }
-    if (re < 4000.0) {
+    if (Re < 4000.0) {
         double arg = relative_roughness + 68.0 / 4000.0;
         double fa = 0.11 * pow(arg, 0.25);
         double fb = fa * (2.0 - 0.00425 / arg);
-        return dunlop_transition_interpolation(re, fa, fb);
+        return dunlop_transition_interpolation(Re, fa, fb);
     }
-    return 0.11 * pow(relative_roughness + 68.0 / re, 0.25);
+    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25);
 }
 
 /// @brief Гидравлическое сопротивление по Альтшулю со сглаженным переходом по РД-75.180.00-КТН-258-10
 inline double hydraulic_resistance_altshul_smooth(double reynolds_number, double relative_roughness)
 {
-    double re = fabs(reynolds_number);
+    double Re = fabs(reynolds_number);
     double ke = relative_roughness;
 
     double lam;
-    if (re < 1.0) {
+    if (Re < 1.0) {
         lam = 64.0;
     }
-    else if (re < 2320.0) {
-        lam = 64.0 / re;
+    else if (Re < 2320.0) {
+        lam = 64.0 / Re;
     }
-    else if (re < 4000.0) {
-        double gm = 1.0 - exp(-0.002 * (re - 2320.0));
-        lam = 64.0 / re * (1.0 - gm) + 0.3164 / pow(re, 0.25) * gm;
+    else if (Re < 4000.0) {
+        double gm = 1.0 - exp(-0.002 * (Re - 2320.0));
+        lam = 64.0 / Re * (1.0 - gm) + 0.3164 / pow(Re, 0.25) * gm;
     }
-    else if (re < 560.0 / ke) {
-        lam = 0.11 * pow(68.0 / re + ke, 0.25);
+    else if (Re < 560.0 / ke) {
+        lam = 0.11 * pow(68.0 / Re + ke, 0.25);
     }
     else {
         lam = 0.11 * pow(ke, 0.25);

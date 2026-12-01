@@ -221,8 +221,8 @@ TEST(IsoNonbaroPipeQPPde, HasLowSensitivityToViscosityVariation_WhenTurbulent) {
 TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000ReynoldsValues) {
     // Arrange: сетка из 10000 логарифмически распределённых значений Re от 1 до 1e7 и набор шероховатостей
     std::size_t points_count = 10000;
-    double log_re_min = 0.0;
-    double log_re_max = 7.0;
+    double log_Re_min = 0.0;
+    double log_Re_max = 7.0;
     std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
 
     // Act: вычисляем максимальный относительный скачок lambda, число нарушений монотонности dp и стыки на 2000/4000
@@ -236,11 +236,11 @@ TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000Reynol
 
         for (std::size_t i = 1; i < points_count; ++i) {
             double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
-            double re = std::pow(10.0, log_re_min + (log_re_max - log_re_min) * frac);
-            double lam = hydraulic_resistance_altshul(re, ke);
-            double dp_proxy = lam * re * re;
+            double Re = std::pow(10.0, log_Re_min + (log_Re_max - log_Re_min) * frac);
+            double lambda = hydraulic_resistance_altshul(Re, ke);
+            double dp_proxy = lambda * Re * Re;
 
-            double rel_jump = std::abs(lam - prev_lam) / prev_lam;
+            double rel_jump = std::abs(lambda - prev_lam) / prev_lam;
             if (rel_jump > max_rel_jump) {
                 max_rel_jump = rel_jump;
             }
@@ -248,7 +248,7 @@ TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000Reynol
                 ++monotonicity_violations;
             }
 
-            prev_lam = lam;
+            prev_lam = lambda;
             prev_dp_proxy = dp_proxy;
         }
 
