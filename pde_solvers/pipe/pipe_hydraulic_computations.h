@@ -17,15 +17,23 @@ inline double hydraulic_resistance_shifrinson(double reynolds_number, double rel
     return 0.11 * pow(relative_roughness, 0.25);
 }
 
-/// @brief Кубическая интерполяция Данлопа (EPANET 2, Appendix D.1, стр. 189) на [2000, 4000]
-inline double dunlop_transition_interpolation(double reynolds_number, double fa, double fb)
+/// @brief Кубическая эрмитова интерполяция Данлопа (EPANET 2, Appendix D.1, стр. 189) на [2000, 4000].
+/// Стыкует ламинарную ветвь Хагена-Пуазейля (64/Re при Re = 2000) с турбулентной ветвью
+/// по значению и первой производной при Re = 4000 (обеспечивая гладкость C^1).
+/// @param Re Число Рейнольдса в диапазоне [2000, 4000]
+/// @param lambda_4000 Значение коэффициента сопротивления турбулентной ветви при Re = 4000
+/// @param dlambda_dRe_4000 Производная d(lambda)/d(Re) турбулентной ветви при Re = 4000
+/// @return Интерполированный коэффициент гидравлического сопротивления
+inline double dunlop_transition_interpolation(double Re, double lambda_4000, double dlambda_dRe_4000)
 {
-    double r = reynolds_number / 2000.0;
-    double x1 = 7.0 * fa - fb;
-    double x2 = 0.128 - 17.0 * fa + 2.5 * fb;
-    double x3 = -0.128 + 13.0 * fa - 2.0 * fb;
-    double x4 = 0.032 - 3.0 * fa + 0.5 * fb;
-    return x1 + r * (x2 + r * (x3 + r * x4));
+    double R = Re / 2000.0;
+    double FA = lambda_4000;
+    double FB = 2.0 * FA + 4000.0 * dlambda_dRe_4000;
+    double X1 = 7.0 * FA - FB;
+    double X2 = 0.128 - 17.0 * FA + 2.5 * FB;
+    double X3 = -0.128 + 13.0 * FA - 2.0 * FB;
+    double X4 = R * (0.032 - 3.0 * FA + 0.5 * FB);
+    return X1 + R * (X2 + R * (X3 + X4));
 }
 
 /// @brief Гидравлическое сопротивление по Альтшулю с кубической интерполяцией Данлопа (EPANET 2) на [2000, 4000]
@@ -42,10 +50,11 @@ inline double hydraulic_resistance_altshul(double reynolds_number, double relati
         return 64.0 / Re;
     }
     if (Re < 4000.0) {
-        double arg = relative_roughness + 68.0 / 4000.0;
-        double fa = 0.11 * pow(arg, 0.25);
-        double fb = fa * (2.0 - 0.00425 / arg);
-        return dunlop_transition_interpolation(Re, fa, fb);
+        constexpr double Re_turb = 4000.0;
+        double arg = relative_roughness + 68.0 / Re_turb;
+        double lambda_4000 = 0.11 * pow(arg, 0.25);
+        double dlambda_dRe_4000 = -lambda_4000 * 17.0 / (Re_turb * Re_turb * arg);
+        return dunlop_transition_interpolation(Re, lambda_4000, dlambda_dRe_4000);
     }
     return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25);
 }
