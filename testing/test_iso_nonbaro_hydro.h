@@ -217,57 +217,62 @@ TEST(IsoNonbaroPipeQPPde, HasLowSensitivityToViscosityVariation_WhenTurbulent) {
     EXPECT_LT(std::abs(dp_high - dp_low), 1e4);
 }
 
-/// @brief Проверяет непрерывность lambda(Re) и строгую монотонность перепада давления по Альтшулю на 10000 точках Re
-TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000ReynoldsValues) {
-    // Arrange: сетка из 10000 логарифмически распределённых значений Re от 1 до 1e7 и набор шероховатостей
-    std::size_t points_count = 10000;
-    double log_Re_min = 0.0;
-    double log_Re_max = 7.0;
-    std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
-
-    // Act: вычисляем максимальный относительный скачок lambda и число нарушений монотонности перепада давления.
-    // По формуле Дарси-Вейсбаха dP = lambda * (L / D) * (rho * v^2 / 2).
-    // С учётом v = Re * nu / D получаем dP = const * lambda * Re^2, где const = L * rho * nu^2 / (2 * D^3) > 0.
-    // Поэтому величина dp_proxy = lambda * Re^2 прямо пропорциональна истинному перепаду давления,
-    // и её строгая монотонность по Re эквивалентна строгой монотонности dP(Q).
+struct hydraulic_resistance_sweep_result {
     double max_rel_jump = 0.0;
     std::size_t monotonicity_violations = 0;
+    std::size_t transition_monotonicity_violations = 0;
+};
+
+/// @brief Прогоняет формулу сопротивления по сетке Re in [1, 1e7] для набора шероховатостей.
+/// Проверяет скачки lambda(Re) и монотонность перепада давления: dP = (L * rho * nu^2 / (2 * D^3)) * lambda * Re^2.
+template <typename ResistanceFunc>
+inline hydraulic_resistance_sweep_result sweep_hydraulic_resistance(
+    ResistanceFunc resistance_fn,
+    const std::vector<double>& roughness_values = { 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 },
+    std::size_t points_count = 10000)
+{
+    constexpr double log_Re_min = 0.0;
+    constexpr double log_Re_max = 7.0;
+    hydraulic_resistance_sweep_result result;
 
     for (double ke : roughness_values) {
-        double prev_lam = hydraulic_resistance_altshul(1.0, ke);
-        double prev_dp_proxy = prev_lam * 1.0 * 1.0;
+        double prev_lam = resistance_fn(1.0, ke);
+        double prev_dp_proxy = prev_lam;
 
         for (std::size_t i = 1; i < points_count; ++i) {
             double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
             double Re = std::pow(10.0, log_Re_min + (log_Re_max - log_Re_min) * frac);
-            double lambda = hydraulic_resistance_altshul(Re, ke);
+            double lambda = resistance_fn(Re, ke);
             double dp_proxy = lambda * Re * Re;
 
-            double rel_jump = std::abs(lambda - prev_lam) / prev_lam;
-            if (rel_jump > max_rel_jump) {
-                max_rel_jump = rel_jump;
-            }
+            result.max_rel_jump = std::max(result.max_rel_jump, std::abs(lambda - prev_lam) / prev_lam);
             if (dp_proxy <= prev_dp_proxy) {
-                ++monotonicity_violations;
+                ++result.monotonicity_violations;
+                if (Re < 4000.0) {
+                    ++result.transition_monotonicity_violations;
+                }
             }
 
             prev_lam = lambda;
             prev_dp_proxy = dp_proxy;
         }
     }
+    return result;
+}
 
-    // Assert: скачков lambda и нарушений монотонности перепада давления нет
-    EXPECT_EQ(monotonicity_violations, 0u);
-    EXPECT_LT(max_rel_jump, 0.01);
+/// @brief Проверяет непрерывность lambda(Re) и строгую монотонность перепада давления по Альтшулю (Данлоп)
+TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000ReynoldsValues) {
+    auto res = sweep_hydraulic_resistance(hydraulic_resistance_altshul);
+
+    EXPECT_EQ(res.monotonicity_violations, 0u);
+    EXPECT_LT(res.max_rel_jump, 0.01);
 }
 
 /// @brief Проверяет непрерывность стыка lambda(Re) на границах переходной зоны Re = 2000 и Re = 4000
 TEST(HydraulicResistanceAltshul, IsContinuousAtTransitionBoundaries) {
-    // Arrange: набор относительных шероховатостей и малое отступление eps от границ переходной зоны
     std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
-    double eps = 1e-6;
+    constexpr double eps = 1e-6;
 
-    // Act: вычисляем максимальный разрыв между левым и правым пределами при Re = 2000 и Re = 4000
     double max_boundary_gap = 0.0;
     for (double ke : roughness_values) {
         double gap_2000 = std::abs(
@@ -277,101 +282,23 @@ TEST(HydraulicResistanceAltshul, IsContinuousAtTransitionBoundaries) {
         max_boundary_gap = std::max(max_boundary_gap, std::max(gap_2000, gap_4000));
     }
 
-    // Assert: разрывы на обеих границах переходной зоны отсутствуют
     EXPECT_LT(max_boundary_gap, 1e-8);
 }
 
-/// @brief Проверяет кусочную монотонность перепада давления по altshul_smooth (РД-75.180.00-КТН-258-10) на 10000 точках Re.
-/// Фиксирует, что методика РД монотонна до Re = 4000, но в отличие от интерполяции Данлопа имеет разрывы
-/// на стыке Re = 4000 (переход от Блазиуса к Альтшулю) и на стыке Re = 560/ke (переход от Альтшуля к Шифринсону).
-TEST(HydraulicResistanceAltshulSmooth, RemainsPiecewiseMonotonic_Across10000ReynoldsValues) {
-    // Arrange: сетка из 10000 логарифмически распределённых значений Re от 1 до 1e7 и набор шероховатостей
-    std::size_t points_count = 10000;
-    double log_Re_min = 0.0;
-    double log_Re_max = 7.0;
-    std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
+/// @brief Проверяет кусочную монотонность altshul_smooth (РД): монотонна до Re = 4000, скачки на Re = 4000 и 560/ke
+TEST(HydraulicResistanceAltshulSmooth, RemainsPiecewiseMonotonicWithJumps_Across10000ReynoldsValues) {
+    auto res = sweep_hydraulic_resistance(hydraulic_resistance_altshul_smooth);
 
-    // Act: вычисляем максимальный относительный скачок lambda и число нарушений монотонности dp_proxy = lambda * Re^2
-    // (dp_proxy прямо пропорциональна истинному перепаду давления dP = (L * rho * nu^2 / (2 * D^3)) * lambda * Re^2)
-    double max_rel_jump = 0.0;
-    std::size_t monotonicity_violations = 0;
-    std::size_t transition_monotonicity_violations = 0;
-
-    for (double ke : roughness_values) {
-        double prev_lam = hydraulic_resistance_altshul_smooth(1.0, ke);
-        double prev_dp_proxy = prev_lam * 1.0 * 1.0;
-
-        for (std::size_t i = 1; i < points_count; ++i) {
-            double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
-            double Re = std::pow(10.0, log_Re_min + (log_Re_max - log_Re_min) * frac);
-            double lambda = hydraulic_resistance_altshul_smooth(Re, ke);
-            double dp_proxy = lambda * Re * Re;
-
-            double rel_jump = std::abs(lambda - prev_lam) / prev_lam;
-            if (rel_jump > max_rel_jump) {
-                max_rel_jump = rel_jump;
-            }
-            if (dp_proxy <= prev_dp_proxy) {
-                ++monotonicity_violations;
-                if (Re < 4000.0) {
-                    ++transition_monotonicity_violations;
-                }
-            }
-
-            prev_lam = lambda;
-            prev_dp_proxy = dp_proxy;
-        }
-    }
-
-    // Assert:
-    // - на [1, 4000) перепад давления строго монотонен;
-    // - на стыке Re = 560/ke (для 3 из 4 шероховатостей, где 560/ke < 1e7) скачок вниз (~2.9%) нарушает монотонность;
-    // - на стыке Re = 4000 при ke = 1e-2 возникает скачок lambda порядка ~14.4%.
-    EXPECT_EQ(transition_monotonicity_violations, 0u);
-    EXPECT_EQ(monotonicity_violations, 3u);
-    EXPECT_GT(max_rel_jump, 0.1);
+    EXPECT_EQ(res.transition_monotonicity_violations, 0u);
+    EXPECT_EQ(res.monotonicity_violations, 3u);
+    EXPECT_GT(res.max_rel_jump, 0.1);
 }
 
-/// @brief Проверяет монотонность перепада давления и скачок на Re = 4000 по формуле Исаева на 10000 точках Re.
-/// В отличие от altshul_smooth у Исаева нет отсечки на Шифринсона (560/ke), поэтому dp_proxy строго монотонна,
-/// однако на стыке Re = 4000 (переход от Блазиуса к Исаеву) сохраняется скачок вверх по lambda.
+/// @brief Проверяет монотонность перепада давления и скачок lambda на Re = 4000 по формуле Исаева
 TEST(HydraulicResistanceIsaev, RemainsMonotonicWithJumpAt4000_Across10000ReynoldsValues) {
-    // Arrange: сетка из 10000 логарифмически распределённых значений Re от 1 до 1e7 и набор шероховатостей
-    std::size_t points_count = 10000;
-    double log_Re_min = 0.0;
-    double log_Re_max = 7.0;
-    std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
+    auto res = sweep_hydraulic_resistance(hydraulic_resistance_isaev);
 
-    // Act: вычисляем максимальный относительный скачок lambda и число нарушений монотонности dp_proxy = lambda * Re^2
-    // (dp_proxy прямо пропорциональна истинному перепаду давления dP = (L * rho * nu^2 / (2 * D^3)) * lambda * Re^2)
-    double max_rel_jump = 0.0;
-    std::size_t monotonicity_violations = 0;
-
-    for (double ke : roughness_values) {
-        double prev_lam = hydraulic_resistance_isaev(1.0, ke);
-        double prev_dp_proxy = prev_lam * 1.0 * 1.0;
-
-        for (std::size_t i = 1; i < points_count; ++i) {
-            double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
-            double Re = std::pow(10.0, log_Re_min + (log_Re_max - log_Re_min) * frac);
-            double lambda = hydraulic_resistance_isaev(Re, ke);
-            double dp_proxy = lambda * Re * Re;
-
-            double rel_jump = std::abs(lambda - prev_lam) / prev_lam;
-            if (rel_jump > max_rel_jump) {
-                max_rel_jump = rel_jump;
-            }
-            if (dp_proxy <= prev_dp_proxy) {
-                ++monotonicity_violations;
-            }
-
-            prev_lam = lambda;
-            prev_dp_proxy = dp_proxy;
-        }
-    }
-
-    // Assert: перепад давления строго монотонен на всём диапазоне, на стыке Re = 4000 при ke = 1e-2 есть скачок lambda вверх
-    EXPECT_EQ(monotonicity_violations, 0u);
-    EXPECT_GT(max_rel_jump, 0.1);
+    EXPECT_EQ(res.monotonicity_violations, 0u);
+    EXPECT_GT(res.max_rel_jump, 0.1);
 }
 
