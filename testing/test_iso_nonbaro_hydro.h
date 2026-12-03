@@ -217,88 +217,155 @@ TEST(IsoNonbaroPipeQPPde, HasLowSensitivityToViscosityVariation_WhenTurbulent) {
     EXPECT_LT(std::abs(dp_high - dp_low), 1e4);
 }
 
-struct hydraulic_resistance_sweep_result {
-    double max_rel_jump = 0.0;
-    std::size_t monotonicity_violations = 0;
-    std::size_t transition_monotonicity_violations = 0;
-};
-
-/// @brief Прогоняет формулу сопротивления по сетке Re in [1, 1e7] для набора шероховатостей.
-/// Проверяет скачки lambda(Re) и монотонность перепада давления: dP = (L * rho * nu^2 / (2 * D^3)) * lambda * Re^2.
-template <typename ResistanceFunc>
-inline hydraulic_resistance_sweep_result sweep_hydraulic_resistance(
-    ResistanceFunc resistance_fn,
-    const std::vector<double>& roughness_values = { 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 },
-    std::size_t points_count = 10000)
+/// @brief План сетки Ke×Re: декады шероховатости и геометрическая ось Re
+inline std::pair<std::vector<std::vector<double>>, double>
+make_hydraulic_resistance_plan(
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
 {
-    constexpr double log_Re_min = 0.0;
-    constexpr double log_Re_max = 7.0;
-    hydraulic_resistance_sweep_result result;
-
-    for (double ke : roughness_values) {
-        double prev_lam = resistance_fn(1.0, ke);
-        double prev_dp_proxy = prev_lam;
-
-        for (std::size_t i = 1; i < points_count; ++i) {
-            double frac = static_cast<double>(i) / static_cast<double>(points_count - 1);
-            double Re = std::pow(10.0, log_Re_min + (log_Re_max - log_Re_min) * frac);
-            double lambda = resistance_fn(Re, ke);
-            double dp_proxy = lambda * Re * Re;
-
-            result.max_rel_jump = std::max(result.max_rel_jump, std::abs(lambda - prev_lam) / prev_lam);
-            if (dp_proxy <= prev_dp_proxy) {
-                ++result.monotonicity_violations;
-                if (Re < 4000.0) {
-                    ++result.transition_monotonicity_violations;
-                }
-            }
-
-            prev_lam = lambda;
-            prev_dp_proxy = dp_proxy;
-        }
-    }
+    auto result = pde_solvers_testing::generate_enumeration_plan(
+        /* from */ { 1e-5, 1.0 },
+        /* to   */ { 1e-2, 1e7 },
+        /* laws */ {
+            pde_solvers_testing::passage_law_t::Exponent,
+            pde_solvers_testing::passage_law_t::Exponent },
+        /* counts */ { roughness_count, points_count });
     return result;
 }
 
-/// @brief Проверяет непрерывность lambda(Re) и строгую монотонность перепада давления по Альтшулю (Данлоп)
-TEST(HydraulicResistanceAltshul, RemainsContinuousAndMonotonic_Across10000ReynoldsValues) {
-    auto res = sweep_hydraulic_resistance(hydraulic_resistance_altshul);
+/// @brief Максимальный относительный скачок |Δλ|/λ на сетке Ke×Re
+template <typename ResistanceFunc>
+inline double check_lambda_continuity(
+    ResistanceFunc resistance_fn,
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
+{
+    auto [plan, combinations_count] =
+        make_hydraulic_resistance_plan(points_count, roughness_count);
 
-    EXPECT_EQ(res.monotonicity_violations, 0u);
-    EXPECT_LT(res.max_rel_jump, 0.01);
+    double max_rel_jump = 0.0;
+    double prev_lam = std::numeric_limits<double>::quiet_NaN();
+    double prev_ke = std::numeric_limits<double>::quiet_NaN();
+
+    auto visit = [&](const std::vector<double>& v) {
+        double ke = v[0];
+        double Re = v[1];
+        double lambda = resistance_fn(Re, ke);
+
+        // Сосед по Re только внутри одной серии Ke; первый узел серии пропускаем
+        if (ke == prev_ke) {
+            max_rel_jump = std::max(
+                max_rel_jump, std::abs(lambda - prev_lam) / prev_lam);
+        }
+
+        prev_lam = lambda;
+        prev_ke = ke;
+    };
+
+    pde_solvers_testing::multidim_enumeration(plan, visit);
+    return max_rel_jump;
 }
 
-/// @brief Проверяет непрерывность стыка lambda(Re) на границах переходной зоны Re = 2000 и Re = 4000
-TEST(HydraulicResistanceAltshul, IsContinuousAtTransitionBoundaries) {
-    std::vector<double> roughness_values{ 1e-5, 0.0001 / 0.7, 1e-3, 1e-2 };
+/// @brief Число нарушений строгого роста λ·Re² (монотонность ΔP) на сетке Ke×Re
+template <typename ResistanceFunc>
+inline std::size_t check_bernoulli_monotonicity(
+    ResistanceFunc resistance_fn,
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
+{
+    auto [plan, combinations_count] =
+        make_hydraulic_resistance_plan(points_count, roughness_count);
+
+    std::size_t violations = 0;
+    double prev_bernoulli = std::numeric_limits<double>::quiet_NaN();
+    double prev_ke = std::numeric_limits<double>::quiet_NaN();
+
+    auto visit = [&](const std::vector<double>& v) {
+        double ke = v[0];
+        double Re = v[1];
+        double lambda = resistance_fn(Re, ke);
+        double bernoulli = lambda * Re * Re;
+
+        if (ke == prev_ke) {
+            if (bernoulli <= prev_bernoulli) {
+                ++violations;
+            }
+        }
+
+        prev_bernoulli = bernoulli;
+        prev_ke = ke;
+    };
+
+    pde_solvers_testing::multidim_enumeration(plan, visit);
+    return violations;
+}
+
+template <typename Turbulent>
+class HydraulicResistanceDunlop : public ::testing::Test {
+};
+
+using DunlopTurbulentTypes = ::testing::Types<
+    turbulent_formula::altshul,
+    turbulent_formula::isaev,
+    turbulent_formula::swamee_jain>;
+
+TYPED_TEST_SUITE(HydraulicResistanceDunlop, DunlopTurbulentTypes);
+
+/// @brief Непрерывность λ на сетке Ke×Re для dunlop_combiner
+TYPED_TEST(HydraulicResistanceDunlop, RemainsContinuous_AcrossReynoldsGrid)
+{
+    // Arrange: формула сопротивления — Данлоп с турбулентной ветвью TypeParam
+    auto resistance_fn = [](double Re, double ke) {
+        return dunlop_combiner<TypeParam>(Re, ke);
+    };
+
+    // Act: прогон непрерывности по сетке
+    double max_rel_jump = check_lambda_continuity(resistance_fn);
+
+    // Assert: без скачков первого рода
+    EXPECT_LT(max_rel_jump, 0.01);
+}
+
+/// @brief Монотонность λ·Re² на сетке Ke×Re для dunlop_combiner
+TYPED_TEST(HydraulicResistanceDunlop, RemainsBernoulliMonotonic_AcrossReynoldsGrid)
+{
+    // Arrange: формула сопротивления — Данлоп с турбулентной ветвью TypeParam
+    auto resistance_fn = [](double Re, double ke) {
+        return dunlop_combiner<TypeParam>(Re, ke);
+    };
+
+    // Act: прогон монотонности Бернулли по сетке
+    std::size_t bernoulli_violations = check_bernoulli_monotonicity(resistance_fn);
+
+    // Assert: строгий рост λ·Re²
+    EXPECT_EQ(bernoulli_violations, 0u);
+}
+
+/// @brief Непрерывность λ на границах переходной зоны Данлопа Re₁ и Re₂
+TYPED_TEST(HydraulicResistanceDunlop, IsContinuousAtTransitionBoundaries)
+{
+    // Arrange: те же Ke, что в плане сетки; ε — шаг от границы зоны
+    // Re1, Re2 — границы отрезка Данлопа [Re1, Re2]: слева Стокс, справа турбулентная ветвь
+    // (dunlop-1, (8): Re1 = 2000, Re2 = 4000)
+    auto ke_values = pde_solvers_testing::generate_values(
+        1e-5, 1e-2, 4, pde_solvers_testing::passage_law_t::Exponent);
+    constexpr double Re1 = 2000.0;
+    constexpr double Re2 = 4000.0;
     constexpr double eps = 1e-6;
 
+    // Act: максимальный зазор λ слева/справа от Re1 и Re2
     double max_boundary_gap = 0.0;
-    for (double ke : roughness_values) {
-        double gap_2000 = std::abs(
-            hydraulic_resistance_altshul(2000.0 + eps, ke) - hydraulic_resistance_altshul(2000.0 - eps, ke));
-        double gap_4000 = std::abs(
-            hydraulic_resistance_altshul(4000.0 + eps, ke) - hydraulic_resistance_altshul(4000.0 - eps, ke));
-        max_boundary_gap = std::max(max_boundary_gap, std::max(gap_2000, gap_4000));
+    for (double ke : ke_values) {
+        double gap_Re1 = std::abs(
+            dunlop_combiner<TypeParam>(Re1 + eps, ke)
+            - dunlop_combiner<TypeParam>(Re1 - eps, ke));
+        double gap_Re2 = std::abs(
+            dunlop_combiner<TypeParam>(Re2 + eps, ke)
+            - dunlop_combiner<TypeParam>(Re2 - eps, ke));
+        max_boundary_gap = std::max(max_boundary_gap, std::max(gap_Re1, gap_Re2));
     }
 
+    // Assert: стыки C⁰ с зазором меньше 1e-8
     EXPECT_LT(max_boundary_gap, 1e-8);
-}
-
-/// @brief Проверяет кусочную монотонность altshul_smooth (РД): монотонна до Re = 4000, скачки на Re = 4000 и 560/ke
-TEST(HydraulicResistanceAltshulSmooth, RemainsPiecewiseMonotonicWithJumps_Across10000ReynoldsValues) {
-    auto res = sweep_hydraulic_resistance(hydraulic_resistance_altshul_smooth);
-
-    EXPECT_EQ(res.transition_monotonicity_violations, 0u);
-    EXPECT_EQ(res.monotonicity_violations, 3u);
-    EXPECT_GT(res.max_rel_jump, 0.1);
-}
-
-/// @brief Проверяет монотонность перепада давления и скачок lambda на Re = 4000 по формуле Исаева
-TEST(HydraulicResistanceIsaev, RemainsMonotonicWithJumpAt4000_Across10000ReynoldsValues) {
-    auto res = sweep_hydraulic_resistance(hydraulic_resistance_isaev);
-
-    EXPECT_EQ(res.monotonicity_violations, 0u);
-    EXPECT_GT(res.max_rel_jump, 0.1);
 }
 
