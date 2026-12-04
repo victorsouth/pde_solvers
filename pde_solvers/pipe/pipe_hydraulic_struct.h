@@ -136,7 +136,7 @@ struct pipe_wall_model_t {
 
 
     /// @brief Формула расчета гидравлического сопротивления
-    double(*resistance_function_pointer)(double, double) { hydraulic_resistance_isaev };
+    double(*resistance_function_pointer)(double, double) { dunlop_combiner<turbulent_formula::isaev> };
     double resistance_function_adaptation{ 1 };
 
     /// @brief Устанавливает формулу расчета гидравлического сопротивления по перечислению

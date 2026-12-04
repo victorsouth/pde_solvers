@@ -29,7 +29,7 @@ struct altshul {
 };
 
 /// @brief Формула Исаева λ = [-1.8 log10(6.8/Re + (Ke/3.7)^1.1)]^{-2}
-/// @note турбулентная ветвь как в hydraulic_resistance_isaev; производная — аналитическое дифференцирование
+/// @note производная — аналитическое дифференцирование
 struct isaev {
     /// @brief Коэффициент гидравлического сопротивления λ(Re, Ke)
     static double value(double reynolds_number, double relative_roughness)
@@ -72,34 +72,47 @@ struct swamee_jain {
     }
 };
 
+/// @brief Формула Шифринсона λ = 0.11 Ke^0.25
+struct shifrinson {
+    /// @brief Коэффициент гидравлического сопротивления λ(Ke)
+    static double value(double /*reynolds_number*/, double relative_roughness)
+    {
+        return 0.11 * pow(relative_roughness, 0.25);
+    }
+    /// @brief Производная dλ/dRe (не зависит от Re)
+    static double derivative(double /*reynolds_number*/, double /*relative_roughness*/)
+    {
+        return 0.0;
+    }
+};
+
 }
 
-/// @brief Комбинированная λ: Стокс / Данлоп[re_laminar, re_turbulent) / Turbulent::value
-/// @note границы Re — static constexpr; FA/FB и λ зависят от runtime-Ke
-/// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md (1), (3), (13)
+/// @brief λ: Стокс / Данлоп на [re_laminar, re_turbulent) / Turbulent
+/// @tparam Turbulent турбулентная ветвь с value(Re, Ke) и derivative(Re, Ke)
+/// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md
 /// @see documents/feat-pipe-viscosity/dunlop-3-unversal-smoother.md
 template <typename Turbulent>
 struct dunlop_combiner_t {
-    static constexpr double re_stokes_small_boundary = 1.0;   // ниже — λ как при Re = 1 (Стокс)
-    static constexpr double re_laminar = 2000.0;     // верх ламинарной ветви / левый конец Данлопа
-    static constexpr double re_turbulent = 4000.0;   // правый конец Данлопа / низ турбулентной ветви
-
-    /// @brief Формула Стокса λ = 64/Re
+    /// @brief Нижняя отсечка Re: ниже — λ как при Re = 1 (Стокс)
+    static constexpr double re_stokes_small_boundary = 1.0;
+    /// @brief Верх ламинара / левый конец интервала Данлопа
+    static constexpr double re_laminar = 2000.0;
+    /// @brief Правый конец Данлопа / низ турбулентной ветви
+    static constexpr double re_turbulent = 4000.0;
+    /// @brief Стокс: λ = 64/Re
     static constexpr double stokes(double reynolds_number)
     {
         return 64.0 / reynolds_number;
     }
-
-    /// @brief сглаживание Данлопа-Эрмита по (13), полином по (3)
-    /// @param lambda_at_re_turbulent λ_A(Re_2, Ke)
-    /// @param dlambda_dRe_at_re_turbulent (dλ_A/dRe)|_{Re_2}
-    /// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md (3), (13)
+    /// @brief Эрмитова интерполяция Данлопа на [re_laminar, re_turbulent)
+    /// @param lambda_at_re_turbulent λ турбулентной ветви при re_turbulent
+    /// @param dlambda_dRe_at_re_turbulent dλ/dRe турбулентной ветви при re_turbulent
     static constexpr double transition(
         double reynolds_number,
         double lambda_at_re_turbulent,
         double dlambda_dRe_at_re_turbulent)
     {
-        // (13): FA = λ_A(Re_2), FB = 2·FA + 2·Re_1·(dλ_A/dRe)|_{Re_2}
         double FA = lambda_at_re_turbulent;
         double FB = 2.0 * FA + 2.0 * re_laminar * dlambda_dRe_at_re_turbulent;
         double R = reynolds_number / re_laminar;
@@ -110,7 +123,7 @@ struct dunlop_combiner_t {
         double result = X1 + R * (X2 + R * (X3 + R * X4));
         return result;
     }
-
+    /// @brief λ(Re, Ke) по зонам Re
     static double evaluate(
         double reynolds_number,
         double relative_roughness)
@@ -123,7 +136,6 @@ struct dunlop_combiner_t {
         }
         else if (Re < re_turbulent)
         {
-            // Параметры функции на правой границе диапазона сглаживания
             double lambda = Turbulent::value(re_turbulent, relative_roughness);
             double dlambda_dre = Turbulent::derivative(re_turbulent, relative_roughness);
             return transition(Re, lambda, dlambda_dre);
@@ -134,7 +146,7 @@ struct dunlop_combiner_t {
     }
 };
 
-/// @brief Краткий алиас: делегирует в dunlop_combiner_t<Turbulent>::evaluate
+/// @brief Алиас dunlop_combiner_t<Turbulent>::evaluate
 template <typename Turbulent>
 inline double dunlop_combiner(
     double reynolds_number,
@@ -144,67 +156,41 @@ inline double dunlop_combiner(
         reynolds_number, relative_roughness);
 }
 
-/// @brief Интерполяция Данлопа (EPANET 2, стр. 189) на [2000, 4000]: C^1-стыковка Стокса с турбулентной ветвью
-/// @param Re Число Рейнольдса в [2000, 4000]
-/// @param lambda_4000 Значение турбулентной ветви при Re = 4000
-/// @param dlambda_dRe_4000 Производная d(lambda)/d(Re) турбулентной ветви при Re = 4000
-/// @deprecated используйте dunlop_combiner_t::transition / dunlop_combiner
-inline double dunlop_transition_interpolation_deprecated(double Re, double lambda_4000, double dlambda_dRe_4000)
+/// @brief Формула расчета коэффициента гидравлического сопротивления
+enum class hydraulic_resistance_formula_t
 {
-    constexpr double Re_laminar = 2000.0;
-    constexpr double Re_turbulent = 4000.0;
-    double R = Re / Re_laminar;
-    double FA = lambda_4000;
-    double FB = 2.0 * FA + Re_turbulent * dlambda_dRe_4000;
-    double X1 = 7.0 * FA - FB;
-    double X2 = 0.128 - 17.0 * FA + 2.5 * FB;
-    double X3 = -0.128 + 13.0 * FA - 2.0 * FB;
-    double X4 = R * (0.032 - 3.0 * FA + 0.5 * FB);
-    return (X1 + R * (X2 + R * (X3 + X4)));
-}
+    /// @brief Формула Исаева (интерполяция Данлопа на [2000, 4000])
+    isaev,
+    /// @brief Формула Альтшуля (интерполяция Данлопа / EPANET 2 на [2000, 4000])
+    altshul,
+    /// @brief Альтшуль с экспоненциальным сглаживанием на [2320, 4000)
+    altshul_exp_smooth,
+    /// @brief Формула Шифринсона (интерполяция Данлопа на [2000, 4000])
+    shifrinson
+};
 
-/// @brief Гидравлическое сопротивление по Альтшулю с кубической интерполяцией Данлопа (EPANET 2) на [2000, 4000]
-/// @deprecated используйте hydraulic_resistance_altshul / dunlop_combiner<turbulent_formula::altshul>
-inline double hydraulic_resistance_altshul_deprecated(double reynolds_number, double relative_roughness)
+inline double hydraulic_resistance_altshul_exp_smooth(double reynolds_number, double relative_roughness);
+
+/// @brief Возвращает указатель на функцию гидравлического сопротивления по выбранной формуле
+inline double(*get_hydraulic_resistance_function(hydraulic_resistance_formula_t formula))(double, double)
 {
-    double Re = fabs(reynolds_number);
-    if (Re < 1.0) {
-        return 64.0; // Стокс при Re = 1
+    switch (formula)
+    {
+    case hydraulic_resistance_formula_t::isaev:
+        return &dunlop_combiner<turbulent_formula::isaev>;
+    case hydraulic_resistance_formula_t::altshul:
+        return &dunlop_combiner<turbulent_formula::altshul>;
+    case hydraulic_resistance_formula_t::altshul_exp_smooth:
+        return &hydraulic_resistance_altshul_exp_smooth;
+    case hydraulic_resistance_formula_t::shifrinson:
+        return &dunlop_combiner<turbulent_formula::shifrinson>;
+    default:
+        throw std::runtime_error("Unknown hydraulic_resistance_formula_t");
     }
-    if (Re < 2000.0) {
-        return 64.0 / Re; // Ламинарный режим (Стокс)
-    }
-    if (Re < 4000.0) {
-        // Переходная зона [2000, 4000]: кубическая интерполяция Данлопа (EPANET 2)
-        // Стыковка Стокса с формулой Альтшуля lambda(Re) = 0.11 * (k_e + 68/Re)^0.25 на границе Re = 4000
-        constexpr double Re_turb = 4000.0;
-        double arg = relative_roughness + 68.0 / Re_turb;
-        double lambda_4000 = 0.11 * pow(arg, 0.25);
-        double dlambda_dRe_4000 = -lambda_4000 * 17.0 / (Re_turb * Re_turb * arg);
-        return dunlop_transition_interpolation_deprecated(Re, lambda_4000, dlambda_dRe_4000);
-    }
-    return 0.11 * pow(relative_roughness + 68.0 / Re, 0.25); // Турбулентный режим (Альтшуль)
 }
 
-/// @brief Гидравлическое сопротивление по Шифринсону
-/// \param reynolds_number
-/// \param relative_roughness
-/// \return
-inline double hydraulic_resistance_shifrinson(double reynolds_number, double relative_roughness)
-{
-    return 0.11 * pow(relative_roughness, 0.25);
-}
-
-/// @brief Гидравлическое сопротивление по Альтшулю с кубической интерполяцией Данлопа на [2000, 4000]
-/// @see dunlop_combiner_t, turbulent_formula::altshul
-/// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md (1)
-inline double hydraulic_resistance_altshul(double reynolds_number, double relative_roughness)
-{
-    return dunlop_combiner<turbulent_formula::altshul>(reynolds_number, relative_roughness);
-}
-
-/// @brief Гидравлическое сопротивление по Альтшулю со сглаженным переходом по РД-75.180.00-КТН-258-10
-inline double hydraulic_resistance_altshul_smooth(double reynolds_number, double relative_roughness)
+/// @brief Альтшуль с экспоненциальным сглаживанием на [2320, 4000)
+inline double hydraulic_resistance_altshul_exp_smooth(double reynolds_number, double relative_roughness)
 {
     double Re = fabs(reynolds_number);
     double ke = relative_roughness;
@@ -228,46 +214,6 @@ inline double hydraulic_resistance_altshul_smooth(double reynolds_number, double
     }
 
     return lam;
-}
-
-
-/// @brief Гидравлическое сопротивление по Исаеву с кубической интерполяцией Данлопа на [2000, 4000]
-/// @see dunlop_combiner_t, turbulent_formula::isaev
-/// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md (1)
-inline double hydraulic_resistance_isaev(double reynolds_number, double relative_roughness)
-{
-    return dunlop_combiner<turbulent_formula::isaev>(reynolds_number, relative_roughness);
-}
-
-/// @brief Формула расчета коэффициента гидравлического сопротивления
-enum class hydraulic_resistance_formula_t
-{
-    /// @brief Формула Исаева (интерполяция Данлопа на [2000, 4000])
-    isaev,
-    /// @brief Формула Альтшуля (интерполяция Данлопа / EPANET 2 на [2000, 4000])
-    altshul,
-    /// @brief Формула Альтшуля со сглаженным переходом по РД-75.180.00-КТН-258-10
-    altshul_smooth,
-    /// @brief Формула Шифринсона
-    shifrinson
-};
-
-/// @brief Возвращает указатель на функцию гидравлического сопротивления по выбранной формуле
-inline double(*get_hydraulic_resistance_function(hydraulic_resistance_formula_t formula))(double, double)
-{
-    switch (formula)
-    {
-    case hydraulic_resistance_formula_t::isaev:
-        return &hydraulic_resistance_isaev;
-    case hydraulic_resistance_formula_t::altshul:
-        return &hydraulic_resistance_altshul;
-    case hydraulic_resistance_formula_t::altshul_smooth:
-        return &hydraulic_resistance_altshul_smooth;
-    case hydraulic_resistance_formula_t::shifrinson:
-        return &hydraulic_resistance_shifrinson;
-    default:
-        throw std::runtime_error("Unknown hydraulic_resistance_formula_t");
-    }
 }
 
 }

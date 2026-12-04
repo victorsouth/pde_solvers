@@ -313,7 +313,7 @@ inline void compute_new_fluid_temperature_distribution(
 
         double v = mass_flow / (S_0 * density);
         double Re = v * pipe.wall.diameter / oil.viscosity(temperature_oil_old[i]);
-        double lambda = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+        double lambda = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
 
         double q = 0.5 * (qT[i] + qT[i + 1]);
         double s = ((4 * q / (density * C * d)) + lambda * pow(v, 3) / (2 * C * d));
@@ -358,7 +358,7 @@ inline void compute_new_fluid_temperature_distribution2(
         auto right_party = [&](size_t i, double T) {
             double v = mass_flow / (S_0 * density);
             double Re = v * pipe.wall.diameter / oil.viscosity(T);
-            double lambda = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+            double lambda = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
 
             double DT1 = T - pipe.heat.ambientTemperature;
             double DTsr = Tsr[i] - pipe.heat.ambientTemperature;
