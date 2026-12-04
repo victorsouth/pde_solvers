@@ -38,6 +38,7 @@ set(HEADERS_PIPE
     pde_solvers/pipe/iso_nonbaro_impulse_pde.h
     pde_solvers/pipe/pipe_advection_pde.h
     pde_solvers/pipe/pipe_hydraulic_computations.h
+    pde_solvers/pipe/pipe_hydraulic_resistance.h
     pde_solvers/pipe/pipe_hydraulic_struct.h
     pde_solvers/pipe/pipe_profile_utils.h
     pde_solvers/pipe/heat_transfer.h          
@@ -145,6 +146,7 @@ if(PDE_SOLVERS_BUILD_TESTS)
         testing/test_static_pipe_solver.h
         testing/test_iso_nonbaro_hydro.h
         testing/test_iso_nonbaro_hydro_improver.h
+        testing/test_data_generators.h
         testing/extras/test_mass_accounting.h
         testing/test_timeseries.h
     )

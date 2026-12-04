@@ -80,7 +80,7 @@ public:
         double v = mass_flow[grid_index] / (S_0 * density);
 
         double Re = v * pipe.wall.diameter / oil.viscosity(T);
-        double lambda = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+        double lambda = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
 
         double n_inner = -lambda / 2 * v * v * v / d;
         double q = pipe.heat.get_heat_flow_newton(T);

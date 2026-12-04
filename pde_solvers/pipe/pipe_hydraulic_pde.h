@@ -323,7 +323,7 @@ public:
         double Re = v * pipe.wall.diameter / oil.viscosity(temperature[grid_index]);
 
         double lambda = pipe.resistance_function(Re);
-        //double lambda = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+        //double lambda = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
         double tau_w = lambda / 8 * rho * v * abs(v);
         double s1 = -M_PI * pipe.wall.diameter * tau_w;
 

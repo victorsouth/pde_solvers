@@ -16,7 +16,7 @@ inline double temperature_shukhov(
 
     double velocity = mass_flow / (S_0 * oil.density.nominal_density);
     double Re = velocity * pipe.wall.diameter / oil.viscosity();
-    double hydraulic_resistance = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+    double hydraulic_resistance = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
 
 
     double t_friction = 0.125 * hydraulic_resistance * oil.density.nominal_density * fabs(pow(velocity, 3)) / pipe.heat.ambient_heat_transfer;
@@ -45,7 +45,7 @@ inline void compute_shuhov_temperature_distribution(
 
     double v = mass_flow / (S_0 * density);
     double Re = v * pipe.wall.diameter / oil.viscosity();
-    double lambda = hydraulic_resistance_shifrinson(Re, pipe.wall.relativeRoughness());
+    double lambda = turbulent_formula::shifrinson::value(Re, pipe.wall.relativeRoughness());
 
     // Расчет выделения тепла за счет внутреннего трения
     double Tx = lambda * density * pow(v, 3) / (8 * Kt);

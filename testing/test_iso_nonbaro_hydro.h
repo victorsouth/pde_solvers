@@ -217,3 +217,155 @@ TEST(IsoNonbaroPipeQPPde, HasLowSensitivityToViscosityVariation_WhenTurbulent) {
     EXPECT_LT(std::abs(dp_high - dp_low), 1e4);
 }
 
+/// @brief План сетки Ke×Re: декады шероховатости и геометрическая ось Re
+inline std::pair<std::vector<std::vector<double>>, double>
+make_hydraulic_resistance_plan(
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
+{
+    auto result = pde_solvers_testing::generate_enumeration_plan(
+        /* from */ { 1e-5, 1.0 },
+        /* to   */ { 1e-2, 1e7 },
+        /* laws */ {
+            pde_solvers_testing::passage_law_t::Exponent,
+            pde_solvers_testing::passage_law_t::Exponent },
+        /* counts */ { roughness_count, points_count });
+    return result;
+}
+
+/// @brief Максимальный относительный скачок |Δλ|/λ на сетке Ke×Re
+template <typename ResistanceFunc>
+inline double check_lambda_continuity(
+    ResistanceFunc resistance_fn,
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
+{
+    auto [plan, combinations_count] =
+        make_hydraulic_resistance_plan(points_count, roughness_count);
+
+    double max_rel_jump = 0.0;
+    double prev_lam = std::numeric_limits<double>::quiet_NaN();
+    double prev_ke = std::numeric_limits<double>::quiet_NaN();
+
+    auto visit = [&](const std::vector<double>& v) {
+        double ke = v[0];
+        double Re = v[1];
+        double lambda = resistance_fn(Re, ke);
+
+        // Сосед по Re только внутри одной серии Ke; первый узел серии пропускаем
+        if (ke == prev_ke) {
+            max_rel_jump = std::max(
+                max_rel_jump, std::abs(lambda - prev_lam) / prev_lam);
+        }
+
+        prev_lam = lambda;
+        prev_ke = ke;
+    };
+
+    pde_solvers_testing::multidim_enumeration(plan, visit);
+    return max_rel_jump;
+}
+
+/// @brief Число нарушений строгого роста λ·Re² (монотонность ΔP) на сетке Ke×Re
+template <typename ResistanceFunc>
+inline std::size_t check_bernoulli_monotonicity(
+    ResistanceFunc resistance_fn,
+    std::size_t points_count = 10000,
+    std::size_t roughness_count = 4)
+{
+    auto [plan, combinations_count] =
+        make_hydraulic_resistance_plan(points_count, roughness_count);
+
+    std::size_t violations = 0;
+    double prev_bernoulli = std::numeric_limits<double>::quiet_NaN();
+    double prev_ke = std::numeric_limits<double>::quiet_NaN();
+
+    auto visit = [&](const std::vector<double>& v) {
+        double ke = v[0];
+        double Re = v[1];
+        double lambda = resistance_fn(Re, ke);
+        double bernoulli = lambda * Re * Re;
+
+        if (ke == prev_ke) {
+            if (bernoulli <= prev_bernoulli) {
+                ++violations;
+            }
+        }
+
+        prev_bernoulli = bernoulli;
+        prev_ke = ke;
+    };
+
+    pde_solvers_testing::multidim_enumeration(plan, visit);
+    return violations;
+}
+
+template <typename Turbulent>
+class HydraulicResistanceDunlop : public ::testing::Test {
+};
+
+using DunlopTurbulentTypes = ::testing::Types<
+    turbulent_formula::altshul,
+    turbulent_formula::isaev,
+    turbulent_formula::swamee_jain>;
+
+TYPED_TEST_SUITE(HydraulicResistanceDunlop, DunlopTurbulentTypes);
+
+/// @brief Непрерывность λ на сетке Ke×Re для dunlop_combiner
+TYPED_TEST(HydraulicResistanceDunlop, RemainsContinuous_AcrossReynoldsGrid)
+{
+    // Arrange: формула сопротивления — Данлоп с турбулентной ветвью TypeParam
+    auto resistance_fn = [](double Re, double ke) {
+        return dunlop_combiner<TypeParam>(Re, ke);
+    };
+
+    // Act: прогон непрерывности по сетке
+    double max_rel_jump = check_lambda_continuity(resistance_fn);
+
+    // Assert: без скачков первого рода
+    EXPECT_LT(max_rel_jump, 0.01);
+}
+
+/// @brief Монотонность λ·Re² на сетке Ke×Re для dunlop_combiner
+TYPED_TEST(HydraulicResistanceDunlop, RemainsBernoulliMonotonic_AcrossReynoldsGrid)
+{
+    // Arrange: формула сопротивления — Данлоп с турбулентной ветвью TypeParam
+    auto resistance_fn = [](double Re, double ke) {
+        return dunlop_combiner<TypeParam>(Re, ke);
+    };
+
+    // Act: прогон монотонности Бернулли по сетке
+    std::size_t bernoulli_violations = check_bernoulli_monotonicity(resistance_fn);
+
+    // Assert: строгий рост λ·Re²
+    EXPECT_EQ(bernoulli_violations, 0u);
+}
+
+/// @brief Непрерывность λ на границах переходной зоны Данлопа Re₁ и Re₂
+TYPED_TEST(HydraulicResistanceDunlop, IsContinuousAtTransitionBoundaries)
+{
+    // Arrange: те же Ke, что в плане сетки; ε — шаг от границы зоны
+    // Re1, Re2 — границы отрезка Данлопа [Re1, Re2]: слева Стокс, справа турбулентная ветвь
+    // (dunlop-1, (8): Re1 = 2000, Re2 = 4000)
+    auto ke_values = pde_solvers_testing::generate_values(
+        1e-5, 1e-2, 4, pde_solvers_testing::passage_law_t::Exponent);
+    constexpr double Re1 = 2000.0;
+    constexpr double Re2 = 4000.0;
+    constexpr double eps = 1e-6;
+
+    // Act: максимальный зазор λ слева/справа от Re1 и Re2
+    double max_boundary_gap = 0.0;
+    for (double ke : ke_values) {
+        double gap_Re1 = std::abs(
+            dunlop_combiner<TypeParam>(Re1 + eps, ke)
+            - dunlop_combiner<TypeParam>(Re1 - eps, ke));
+        double gap_Re2 = std::abs(
+            dunlop_combiner<TypeParam>(Re2 + eps, ke)
+            - dunlop_combiner<TypeParam>(Re2 - eps, ke));
+        max_boundary_gap = std::max(max_boundary_gap, std::max(gap_Re1, gap_Re2));
+    }
+
+    // Assert: стыки C⁰ с зазором меньше 1e-8
+    EXPECT_LT(max_boundary_gap, 1e-8);
+}
+
