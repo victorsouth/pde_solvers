@@ -119,7 +119,7 @@ public:
         double nu = oil.viscosity.nominal_viscosity;
         double Re = v * pipe.wall.diameter / nu;
         double relative_roughness = pipe.wall.relativeRoughness();
-        double lambda = hydraulic_resistance_altshul(Re, relative_roughness);
+        double lambda = dunlop_combiner<turbulent_formula::altshul>(Re, relative_roughness);
         double K = 3.211 * sqrt(lambda) * v * pipe.wall.diameter;//0.1
         return K;
     }

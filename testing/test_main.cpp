@@ -48,6 +48,7 @@ using namespace pde_solvers;
 #include "test_condensate_pipe_PQ.h"
 #include "test_condensate_pipe_PP.h"
 #include "test_static_pipe_solver.h"
+#include "test_data_generators.h"
 #include "test_iso_nonbaro_hydro.h"
 #include "test_iso_nonbaro_hydro_improver.h"
 #include "extras/test_mass_accounting.h"
