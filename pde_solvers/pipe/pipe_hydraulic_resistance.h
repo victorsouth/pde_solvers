@@ -231,44 +231,18 @@ inline double hydraulic_resistance_altshul_smooth(double reynolds_number, double
 }
 
 
-/// @brief Расчет гидравлического сопротивления в широком диапазоне чисел Рейнольдса
-/// Квадратичное трение по формуле Исаева [Морозова, Коршак, ф-ла (1)]
-/// @param reynolds_number 
-/// @param relative_roughness 
-/// @return 
-inline double hydraulic_resistance_isaev(double reynolds_number, double relative_roughness) {
-    const double Re = fabs(reynolds_number);
-    const double& Ke = relative_roughness;
-
-    double lam;
-
-    if (Re < 1) {
-        lam = 64; // Стокс при Re = 1
-    }
-    else if (Re < 2320)
-    {
-        lam = 64 / Re; // Стокс 
-    }
-    else if (Re < 4000)
-    {
-        // Стокс + Блазиус, сглаженный переход
-        double gm = 1 - exp(-0.002 * (Re - 2320));
-        lam = 64 / Re * (1 - gm) + 0.3164 / pow(Re, 0.25) * gm;
-    }
-    else 
-    {
-        // Исаев по [Морозова, Коршак], ф-ла (1)
-        // Граница - (Re < 560 / Ke). Была убрана, т.к. асимптота Исаева не равна Шифринсону
-        lam = 1.0 / fixed_solvers::sqr(-1.8 * log10(6.8 / Re + pow(Ke / 3.7, 1.1)));
-    }
-
-    return lam;
+/// @brief Гидравлическое сопротивление по Исаеву с кубической интерполяцией Данлопа на [2000, 4000]
+/// @see dunlop_combiner_t, turbulent_formula::isaev
+/// @see documents/feat-pipe-viscosity/dunlop-1-hermite-lambda-approximations.md (1)
+inline double hydraulic_resistance_isaev(double reynolds_number, double relative_roughness)
+{
+    return dunlop_combiner<turbulent_formula::isaev>(reynolds_number, relative_roughness);
 }
 
 /// @brief Формула расчета коэффициента гидравлического сопротивления
 enum class hydraulic_resistance_formula_t
 {
-    /// @brief Формула Исаева
+    /// @brief Формула Исаева (интерполяция Данлопа на [2000, 4000])
     isaev,
     /// @brief Формула Альтшуля (интерполяция Данлопа / EPANET 2 на [2000, 4000])
     altshul,
